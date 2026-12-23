@@ -20,6 +20,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -61,7 +62,7 @@ import kotlin.math.roundToInt
 
 /** Full-screen swipeable viewer: pinch-zoom photos, inline Media3 video, caption, delete. */
 @Composable
-fun PowLogViewer(entries: List<PowLogEntry>, startIndex: Int, onDelete: (PowLogEntry) -> Unit, onDismiss: () -> Unit) {
+fun PowLogViewer(entries: List<PowLogEntry>, startIndex: Int, onDelete: (PowLogEntry) -> Unit, onShare: (PowLogEntry) -> Unit, onDismiss: () -> Unit) {
     if (entries.isEmpty()) { LaunchedEffect(Unit) { onDismiss() }; return }
     val pager = rememberPagerState(initialPage = startIndex.coerceIn(0, entries.lastIndex), pageCount = { entries.size })
     var confirmDelete by remember { mutableStateOf(false) }
@@ -78,6 +79,7 @@ fun PowLogViewer(entries: List<PowLogEntry>, startIndex: Int, onDelete: (PowLogE
             Row(Modifier.fillMaxWidth().statusBarsPadding().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onDismiss) { Icon(Icons.Default.Close, "Close", tint = Color.White) }
                 Box(Modifier.weight(1f))
+                IconButton({ current?.let(onShare) }) { Icon(Icons.Default.Share, "Share", tint = Color.White) }
                 IconButton({ confirmDelete = true }) { Icon(Icons.Default.Delete, "Delete", tint = Color(0xFFFF6B6B)) }
             }
 
@@ -88,6 +90,12 @@ fun PowLogViewer(entries: List<PowLogEntry>, startIndex: Int, onDelete: (PowLogE
                         .navigationBarsPadding().padding(16.dp),
                 ) {
                     e.caption?.let { Text(it, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold) }
+                    if (e.zoneTag != null || e.vibeTag != null) {
+                        Row(Modifier.padding(vertical = 6.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
+                            e.zoneTag?.let { TagPill("📍 $it", ZONE_COLOR) }
+                            e.vibeTag?.let { TagPill(it, VIBE_COLOR) }
+                        }
+                    }
                     Text(
                         "${SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(Date(e.timestamp))} · ${e.snowCmSnapshot.roundToInt()} cm · ${e.tempSnapshot.roundToInt()}°C · ${e.powderTierName}",
                         color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp,

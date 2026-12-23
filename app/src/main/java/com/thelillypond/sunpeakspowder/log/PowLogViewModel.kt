@@ -7,6 +7,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.thelillypond.sunpeakspowder.data.log.PowLogDatabase
 import com.thelillypond.sunpeakspowder.data.log.PowLogEntry
+import com.thelillypond.sunpeakspowder.data.log.PowTrip
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -31,6 +33,15 @@ class PowLogViewModel(app: Application) : AndroidViewModel(app) {
     val entries: StateFlow<List<PowLogEntry>> =
         dao.observeAll().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    /** dayKey -> custom title. */
+    val tripTitles: StateFlow<Map<String, String?>> =
+        dao.observeTrips().map { l -> l.associate { it.dayKey to it.customTitle } }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
+    fun setTripTitle(dayKey: String, title: String?) {
+        viewModelScope.launch { dao.upsertTrip(PowTrip(dayKey, title?.trim()?.takeIf { it.isNotEmpty() })) }
+    }
+
     /** Empty file inside the FileProvider-shared folder for the camera to write into. */
     fun newCaptureFile(ext: String): File = File(dir, "${System.currentTimeMillis()}.$ext")
 
@@ -47,8 +58,12 @@ class PowLogViewModel(app: Application) : AndroidViewModel(app) {
         }.getOrNull()
     }
 
-    fun save(media: StoredMedia, caption: String?, snap: ConditionsSnapshot) {
-        val now = System.currentTimeMillis()
+    fun save(media: StoredMedia, caption: String?, snap: ConditionsSnapshot, zone: String? = null, vibe: String? = null, dayKey: String? = null) {
+        val real = System.currentTimeMillis()
+        // Adding from inside a past trip files the item under that day (noon), otherwise "now".
+        val now = if (dayKey != null && dayKey != dateKey(real)) {
+            runCatching { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).parse("$dayKey 12:00")!!.time }.getOrDefault(real)
+        } else real
         viewModelScope.launch {
             dao.insert(
                 PowLogEntry(
@@ -56,6 +71,7 @@ class PowLogViewModel(app: Application) : AndroidViewModel(app) {
                     mediaUri = Uri.fromFile(File(media.path)).toString(), mediaType = media.type,
                     caption = caption?.trim()?.takeIf { it.isNotEmpty() },
                     snowCmSnapshot = snap.snowCm, tempSnapshot = snap.tempC, powderTierName = snap.tierName,
+                    zoneTag = zone, vibeTag = vibe,
                 ),
             )
         }
@@ -68,6 +84,8 @@ class PowLogViewModel(app: Application) : AndroidViewModel(app) {
     fun delete(entry: PowLogEntry) {
         viewModelScope.launch {
             dao.delete(entry)
+            val key = dateKey(entry.timestamp)
+            if (entries.value.none { it.id != entry.id && dateKey(it.timestamp) == key }) dao.deleteTrip(key)
             withContext(Dispatchers.IO) { Uri.parse(entry.mediaUri).path?.let { File(it).delete() } }
         }
     }

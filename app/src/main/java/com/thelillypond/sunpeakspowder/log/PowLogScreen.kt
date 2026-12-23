@@ -1,6 +1,14 @@
 package com.thelillypond.sunpeakspowder.log
 
+import android.content.Context
+import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.IconButton
+import java.util.Calendar
+import java.util.Date
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -35,6 +43,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -85,6 +94,14 @@ fun PowLogScreen(live: PowderData?, modifier: Modifier = Modifier, vm: PowLogVie
     var pendingPath by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingType by rememberSaveable { mutableStateOf<String?>(null) }
     var viewerId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var openDay by rememberSaveable { mutableStateOf<String?>(null) }
+    var addDay by rememberSaveable { mutableStateOf<String?>(null) }
+    val titles by vm.tripTitles.collectAsStateWithLifecycle()
+    val trips = remember(entries) { tripGroups(entries) }
+    val openTrip = trips.firstOrNull { it.dayKey == openDay }
+    // Last item deleted (or trip vanished) -> back to the Trips list.
+    LaunchedEffect(openDay, openTrip == null) { if (openDay != null && openTrip == null) { openDay = null; viewerId = null } }
+    var editedFor by rememberSaveable { mutableStateOf<String?>(null) }
 
     fun onCaptured(ok: Boolean, type: String) {
         val p = captureFile
@@ -112,8 +129,15 @@ fun PowLogScreen(live: PowderData?, modifier: Modifier = Modifier, vm: PowLogVie
     Box(modifier.fillMaxSize().background(bg)) {
         SnowStorm(snowSpecFor(minOf(s.tier, 1)), Modifier.fillMaxSize())
 
-        val groups = entries.groupBy { it.dateKey }.entries.toList() // already newest-first from the DAO
-        LazyColumn(
+        if (openTrip != null) {
+            TripDetail(
+                openTrip, titles[openTrip.dayKey], s.accent,
+                onBack = { openDay = null },
+                onSetTitle = { vm.setTripTitle(openTrip.dayKey, it) },
+                onAdd = { addDay = openTrip.dayKey; showSheet = true },
+                onOpen = { viewerId = it.id },
+            )
+        } else LazyColumn(
             Modifier.fillMaxSize().statusBarsPadding(),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -121,18 +145,18 @@ fun PowLogScreen(live: PowderData?, modifier: Modifier = Modifier, vm: PowLogVie
             item {
                 Column {
                     Text("📓 POW LOG", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Black)
-                    Text("Your ski diary · ${entries.size} ${if (entries.size == 1) "memory" else "memories"} · stored on this phone",
+                    Text("Your ski diary · ${trips.size} ${if (trips.size == 1) "trip" else "trips"} · ${entries.size} ${if (entries.size == 1) "memory" else "memories"}",
                         color = s.accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
-            if (groups.isEmpty()) item { EmptyState(s) }
-            items(groups, key = { it.key }) { (dateKey, list) ->
-                DayCard(s, dateKey, list) { viewerId = it.id }
+            if (entries.isEmpty()) item { EmptyState(s) }
+            items(trips, key = { it.dayKey }) { g ->
+                TripCard(g, titles[g.dayKey], onClick = { openDay = g.dayKey })
             }
         }
 
         FloatingActionButton(
-            onClick = { showSheet = true },
+            onClick = { addDay = null; showSheet = true },
             modifier = Modifier.align(Alignment.BottomEnd).padding(18.dp),
             containerColor = s.accent, contentColor = Color(0xFF101010),
         ) { Icon(Icons.Default.Add, "Add to Pow Log") }
@@ -154,21 +178,112 @@ fun PowLogScreen(live: PowderData?, modifier: Modifier = Modifier, vm: PowLogVie
 
     val pp = pendingPath
     val pt = pendingType
-    if (pp != null && pt != null) {
+    if (pp != null && pt == PowLogEntry.MEDIA_PHOTO && editedFor != pp) {
+        PhotoEditorScreen(
+            sourcePath = pp, snowCm = snow.roundToInt(),
+            onDone = { newPath -> vm.discard(pp); pendingPath = newPath; editedFor = newPath },
+            onSkip = { editedFor = pp },
+        )
+    } else if (pp != null && pt != null) {
         CaptionDialog(s, snapshot,
-            onSave = { cap -> vm.save(StoredMedia(pp, pt), cap, snapshot); pendingPath = null; pendingType = null },
-            onDiscard = { vm.discard(pp); pendingPath = null; pendingType = null })
+            onSave = { cap, zone, vibe -> vm.save(StoredMedia(pp, pt), cap, snapshot, zone, vibe, addDay); pendingPath = null; pendingType = null; editedFor = null; addDay = null },
+            onDiscard = { vm.discard(pp); pendingPath = null; pendingType = null; editedFor = null; addDay = null })
     }
 
     viewerId?.let { id ->
-        val flat = groups(entries).flatMap { it.second }
+        val flat = openTrip?.entries ?: emptyList()
         val start = flat.indexOfFirst { it.id == id }
-        if (start >= 0) PowLogViewer(flat, start, onDelete = { vm.delete(it) }, onDismiss = { viewerId = null })
-        else viewerId = null
+        if (start >= 0) PowLogViewer(flat, start, onDelete = { vm.delete(it) }, onShare = { shareEntry(ctx, it) }, onDismiss = { viewerId = null })
+        else LaunchedEffect(id) { viewerId = null }
     }
 }
 
 private fun groups(entries: List<PowLogEntry>) = entries.groupBy { it.dateKey }.toList()
+
+private val ZONES = listOf("Burfield", "Crystal", "Sundance", "Morrisey", "West Bowl", "Terrain Park")
+private val VIBES = listOf("Deep Pow", "Park Lap", "First Chair", "Bluebird", "Send It")
+internal val ZONE_COLOR = Color(0xFF3FC8F0)
+internal val VIBE_COLOR = Color(0xFFFF8A2B)
+
+internal fun shareEntry(ctx: Context, e: PowLogEntry) {
+    val path = Uri.parse(e.mediaUri).path ?: return
+    val f = File(path)
+    if (!f.exists()) return
+    val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", f)
+    val send = Intent(Intent.ACTION_SEND).apply {
+        type = if (e.isVideo) "video/*" else "image/*"
+        putExtra(Intent.EXTRA_STREAM, uri)
+        e.caption?.let { putExtra(Intent.EXTRA_TEXT, "$it · ${e.snowCmSnapshot.roundToInt()}cm at Sun Peaks ❄️") }
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    ctx.startActivity(Intent.createChooser(send, "Share your pow").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+}
+
+private fun relativeDate(e: PowLogEntry): String {
+    val now = Calendar.getInstance()
+    val then = Calendar.getInstance().apply { timeInMillis = e.timestamp }
+    val time = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(e.timestamp))
+    val days = ((now.apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis -
+        then.apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis) / 86_400_000L).toInt()
+    return when (days) {
+        0 -> "Today · $time"
+        1 -> "Yesterday · $time"
+        in 2..6 -> SimpleDateFormat("EEEE", Locale.getDefault()).format(Date(e.timestamp)) + " · $time"
+        else -> SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(Date(e.timestamp))
+    }
+}
+
+@Composable
+internal fun TagPill(text: String, color: Color) {
+    Box(Modifier.clip(RoundedCornerShape(50)).background(color).padding(horizontal = 11.dp, vertical = 4.dp)) {
+        Text(text, color = Color(0xFF101010), fontSize = 12.sp, fontWeight = FontWeight.Black)
+    }
+}
+
+@Composable
+private fun PostCard(e: PowLogEntry, onOpen: () -> Unit, onShare: () -> Unit) {
+    val big = e.snowCmSnapshot >= 10.0
+    val glow = if (e.snowCmSnapshot >= 25.0) Color(0xFFFFB300) else Color(0xFF5CE1FF)
+    val shape = RoundedCornerShape(24.dp)
+    Column(
+        Modifier.fillMaxWidth().clip(shape).background(Color(0xCC0B1424))
+            .border(1.dp, Color.White.copy(alpha = 0.14f), shape).padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(relativeDate(e), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Black)
+                Text(e.powderTierName.uppercase(), color = Color.White.copy(alpha = 0.55f), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+            }
+            IconButton(onShare) { Icon(Icons.Default.Share, "Share", tint = Color.White) }
+        }
+        Box(Modifier.fillMaxWidth().aspectRatio(4f / 5f).clip(RoundedCornerShape(18.dp)).background(Color.Black).clickable(onClick = onOpen)) {
+            AsyncImage(e.mediaUri, e.caption, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().aspectRatio(4f / 1.6f)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f)))))
+            if (e.isVideo) {
+                Box(Modifier.align(Alignment.Center).size(56.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape).border(2.dp, Color.White, CircleShape),
+                    contentAlignment = Alignment.Center) { Icon(Icons.Default.PlayArrow, "Video", tint = Color.White, modifier = Modifier.size(32.dp)) }
+            }
+            val badgeShape = RoundedCornerShape(50)
+            Box(
+                Modifier.align(Alignment.TopStart).padding(12.dp).clip(badgeShape)
+                    .background(Color(0x990A1020))
+                    .border(if (big) 1.5.dp else 1.dp, if (big) glow.copy(alpha = 0.9f) else Color.White.copy(alpha = 0.3f), badgeShape)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            ) {
+                Text("❄️ ${e.snowCmSnapshot.roundToInt()}cm • ${e.tempSnapshot.roundToInt()}°C", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Black)
+            }
+            if (e.zoneTag != null || e.vibeTag != null) {
+                Row(Modifier.align(Alignment.BottomStart).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    e.zoneTag?.let { TagPill("📍 $it", ZONE_COLOR) }
+                    e.vibeTag?.let { TagPill(it, VIBE_COLOR) }
+                }
+            }
+        }
+        e.caption?.let { Text(it, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Black, lineHeight = 23.sp, modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)) }
+    }
+}
 
 @Composable
 private fun SheetOption(label: String, s: TierStyle, onClick: () -> Unit) {
@@ -188,46 +303,12 @@ private fun EmptyState(s: TierStyle) {
     }
 }
 
-@Composable
-private fun DayCard(s: TierStyle, dateKey: String, list: List<PowLogEntry>, onOpen: (PowLogEntry) -> Unit) {
-    val head = list.first() // newest entry of the day supplies the conditions badge
-    val date = runCatching {
-        SimpleDateFormat("MMM d", Locale.getDefault()).format(SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(dateKey)!!)
-    }.getOrDefault(dateKey)
-    val dayStyle = styleFor(head.snowCmSnapshot)
-
-    Column(Modifier.fillMaxWidth().glass(dayStyle).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Box(
-            Modifier.clip(RoundedCornerShape(50)).background(dayStyle.accent).padding(horizontal = 12.dp, vertical = 5.dp),
-        ) {
-            Text("$date · ${head.snowCmSnapshot.roundToInt()} cm · ${head.powderTierName} · ${head.tempSnapshot.roundToInt()}°C",
-                color = Color(0xFF101010), fontSize = 12.sp, fontWeight = FontWeight.Black)
-        }
-        list.chunked(3).forEach { row ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                row.forEach { e -> Thumb(e, Modifier.weight(1f)) { onOpen(e) } }
-                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
-            }
-        }
-    }
-}
 
 @Composable
-private fun Thumb(e: PowLogEntry, modifier: Modifier, onClick: () -> Unit) {
-    Box(modifier.aspectRatio(1f).clip(RoundedCornerShape(10.dp)).background(Color.Black.copy(alpha = 0.4f)).clickable(onClick = onClick)) {
-        AsyncImage(e.mediaUri, e.caption, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        if (e.isVideo) {
-            Box(Modifier.align(Alignment.Center).size(34.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape).border(1.5.dp, Color.White, CircleShape),
-                contentAlignment = Alignment.Center) {
-                Icon(Icons.Default.PlayArrow, "Video", tint = Color.White)
-            }
-        }
-    }
-}
-
-@Composable
-private fun CaptionDialog(s: TierStyle, snap: ConditionsSnapshot, onSave: (String?) -> Unit, onDiscard: () -> Unit) {
+private fun CaptionDialog(s: TierStyle, snap: ConditionsSnapshot, onSave: (String?, String?, String?) -> Unit, onDiscard: () -> Unit) {
     var caption by rememberSaveable { mutableStateOf("") }
+    var zone by rememberSaveable { mutableStateOf<String?>(null) }
+    var vibe by rememberSaveable { mutableStateOf<String?>(null) }
     AlertDialog(
         onDismissRequest = onDiscard,
         containerColor = Color(0xFF0E1B33),
@@ -244,9 +325,28 @@ private fun CaptionDialog(s: TierStyle, snap: ConditionsSnapshot, onSave: (Strin
                         focusedLabelColor = s.accent, unfocusedLabelColor = Color.White.copy(alpha = 0.6f), cursorColor = s.accent,
                     ),
                 )
+                Text("ZONE", color = Color.White.copy(alpha = 0.6f), fontSize = 11.sp, fontWeight = FontWeight.Black)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ZONES.forEach { z -> ChoicePill(z, zone == z, ZONE_COLOR) { zone = if (zone == z) null else z } }
+                }
+                Text("VIBE", color = Color.White.copy(alpha = 0.6f), fontSize = 11.sp, fontWeight = FontWeight.Black)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    VIBES.forEach { v -> ChoicePill(v, vibe == v, VIBE_COLOR) { vibe = if (vibe == v) null else v } }
+                }
             }
         },
-        confirmButton = { TextButton({ onSave(caption) }) { Text("SAVE", color = s.accent, fontWeight = FontWeight.Black) } },
+        confirmButton = { TextButton({ onSave(caption, zone, vibe) }) { Text("SAVE", color = s.accent, fontWeight = FontWeight.Black) } },
         dismissButton = { TextButton(onDiscard) { Text("DISCARD", color = Color.White.copy(alpha = 0.7f)) } },
     )
+}
+
+
+@Composable
+private fun ChoicePill(label: String, selected: Boolean, color: Color, onClick: () -> Unit) {
+    Box(
+        Modifier.clip(RoundedCornerShape(50))
+            .background(if (selected) color else Color.White.copy(alpha = 0.08f))
+            .border(1.dp, color.copy(alpha = if (selected) 1f else 0.6f), RoundedCornerShape(50))
+            .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 6.dp),
+    ) { Text(label, color = if (selected) Color(0xFF101010) else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
 }
