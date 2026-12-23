@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0a1730">
+<title>Sun Peaks Powder – Android App</title>
+<meta name="description" content="Powder meter, live mountain cams, lift status and Pow Log trip albums for Sun Peaks. Download the Android APK.">
+<style>
+:root{--cyan:#6fe3ff;--amber:#ffb84d;--text:#eaf4ff;--muted:#9fb6d1;--glass:rgba(16,30,56,.55);--border:rgba(150,200,255,.16)}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--text);min-height:100vh;
+background:linear-gradient(180deg,#050d1f 0%,#0a1c3d 45%,#10294f 100%) fixed;line-height:1.5;overflow-x:hidden}
+#snow{position:fixed;inset:0;pointer-events:none;z-index:0}
+main{position:relative;z-index:1;max-width:760px;margin:0 auto;padding:0 18px 48px}
+.glass{background:var(--glass);border:1px solid var(--border);border-radius:20px;
+backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 8px 28px rgba(0,0,0,.35)}
+.hero{text-align:center;padding:64px 0 36px}
+.pill{display:inline-block;padding:4px 14px;border-radius:999px;font-size:.85rem;font-weight:600;
+color:var(--amber);border:1px solid rgba(255,184,77,.5);background:rgba(255,184,77,.1)}
+h1{font-size:clamp(2.3rem,10vw,3.6rem);line-height:1.05;margin:16px 0 12px;letter-spacing:-.02em;
+background:linear-gradient(90deg,#fff,var(--cyan));-webkit-background-clip:text;background-clip:text;color:transparent}
+.tag{color:var(--muted);font-size:1.1rem;max-width:460px;margin:0 auto 28px}
+.btn{display:inline-block;width:100%;max-width:380px;padding:18px 24px;border-radius:16px;font-size:1.25rem;font-weight:800;
+text-decoration:none;color:#04122a;background:linear-gradient(135deg,#9af0ff,var(--cyan));
+box-shadow:0 0 28px rgba(111,227,255,.45);transition:transform .15s}
+.btn:active{transform:scale(.97)}
+.sub{margin-top:10px;font-size:.8rem;color:var(--muted)}
+h2{font-size:1.3rem;margin:36px 0 14px;color:var(--cyan)}
+.strip{display:flex;gap:14px;overflow-x:auto;scroll-snap-type:x mandatory;padding:4px 2px 14px;margin:0 -18px;padding-left:18px;padding-right:18px}
+.phone{flex:0 0 auto;width:190px;padding:8px;border-radius:28px;scroll-snap-align:center;background:rgba(10,20,40,.7);border:1px solid var(--border)}
+.phone img{display:block;width:100%;height:auto;border-radius:20px}
+.grid{display:grid;gap:14px}
+@media(min-width:600px){.grid{grid-template-columns:1fr 1fr}}
+.card{padding:18px}
+.card h3{font-size:1.05rem;margin-bottom:6px}
+.card h3 span{color:var(--amber)}
+.card p{color:var(--muted);font-size:.95rem}
+ol{list-style:none;counter-reset:s;padding:8px 18px}
+ol li{counter-increment:s;display:flex;gap:14px;align-items:flex-start;padding:12px 0;border-bottom:1px solid var(--border)}
+ol li:last-child{border:0}
+ol li::before{content:counter(s);flex:0 0 30px;height:30px;border-radius:50%;display:grid;place-items:center;font-weight:800;color:#04122a;background:var(--amber)}
+footer{text-align:center;color:var(--muted);font-size:.8rem;margin-top:36px}
+</style>
+</head>
+<body>
+<canvas id="snow"></canvas>
+<main>
+  <section class="hero">
+    <span class="pill">v1.2.0</span>
+    <h1>Sun Peaks Powder</h1>
+    <p class="tag">Know before you go: powder depth, live cams and lift status for Sun Peaks, BC.</p>
+    <a class="btn" href="./sunpeaks-powder.apk" download="SunPeaksPowder-v1.2.0.apk">Download APK</a>
+    <p class="sub">Android 8.0+ · Free</p>
+  </section>
+
+  <section aria-label="App preview">
+    <div class="strip">
+      <div class="phone glass"><img src="screenshots/dashboard.png" alt="Dashboard" loading="lazy"></div>
+      <div class="phone glass"><img src="screenshots/lifts.png" alt="Lifts" loading="lazy"></div>
+      <div class="phone glass"><img src="screenshots/cams.png" alt="Cams" loading="lazy"></div>
+      <div class="phone glass"><img src="screenshots/powlog.png" alt="Pow Log" loading="lazy"></div>
+    </div>
+  </section>
+
+  <h2>Features</h2>
+  <section class="grid">
+    <div class="card glass"><h3><span>❄</span> 5-Tier Powder Meter</h3><p>Official Sun Peaks snow report, Alpine &amp; Mid-Mountain base depths, and 7-day forecast.</p></div>
+    <div class="card glass"><h3><span>📷</span> 10 Live Mountain Cams</h3><p>Base-to-summit live feeds to check visibility and lift lines.</p></div>
+    <div class="card glass"><h3><span>🚡</span> Live 13-Lift &amp; Trail Status</h3><p>Real-time Open, Standby, and Closed status across all chairlifts and carpets.</p></div>
+    <div class="card glass"><h3><span>📒</span> Pow Log Trip Albums</h3><p>Daily ski trip blocks with a built-in photo paint &amp; stamp studio, Zone/Vibe tags, and one-tap Share.</p></div>
+  </section>
+
+  <h2>Quick Install</h2>
+  <ol class="glass">
+    <li><div>Tap <strong>Download APK</strong> above.</div></li>
+    <li><div>Open the downloaded file from your notification shade or Files app.</div></li>
+    <li><div>If Android prompts, tap <strong>Settings</strong> and allow <strong>Install unknown apps</strong> for your browser, then tap <strong>Install</strong>.</div></li>
+  </ol>
+  <footer>Sun Peaks Powder v1.2.0 · Unofficial fan app</footer>
+</main>
+<script src="snow.js"></script>
+</body>
+</html>
