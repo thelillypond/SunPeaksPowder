@@ -12,6 +12,27 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.key
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import kotlin.math.cos
+import kotlin.math.sin
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +45,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -106,6 +128,7 @@ private val palette = listOf(
 )
 private val brushes = listOf("Fine" to 0.004f, "Medium" to 0.010f, "Thick" to 0.022f)
 private const val MAX_DIM = 4096
+private const val STICKER_BASE_FRAC = 0.4f   // sticker width at scale 1 = 40% of the photo width
 
 /** Quadratic-smoothed path through normalised points, scaled to w x h. Used by BOTH preview and export. */
 private fun buildPath(pts: List<Offset>, w: Float, h: Float): android.graphics.Path {
@@ -143,7 +166,10 @@ private fun loadBitmap(path: String): Bitmap? = runCatching {
 }.getOrNull()
 
 /** Flattens photo + strokes + text + stamps at the bitmap's real resolution and writes a JPEG. */
-private fun flatten(src: Bitmap, marks: List<Mark>, out: File): Boolean = runCatching {
+private fun flatten(
+    src: Bitmap, marks: List<Mark>, stickers: List<PlacedSticker>, previewW: Int,
+    res: android.content.res.Resources, out: File,
+): Boolean = runCatching {
     val bmp = src.copy(Bitmap.Config.ARGB_8888, true)
     val c = android.graphics.Canvas(bmp)
     val w = bmp.width.toFloat(); val h = bmp.height.toFloat()
@@ -167,6 +193,25 @@ private fun flatten(src: Bitmap, marks: List<Mark>, out: File): Boolean = runCat
         }
         c.drawText(m.text, cx, baseline, paint)
     }
+    // Stickers, in z-order (list order). Preview coords -> full-res: k = output width / preview width.
+    // No selection border / delete button is ever drawn here.
+    if (stickers.isNotEmpty() && previewW > 0) {
+        val k = w / previewW
+        val sp = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        stickers.forEach { s ->
+            val sb = BitmapFactory.decodeResource(res, s.resId) ?: return@forEach
+            val baseW = previewW * STICKER_BASE_FRAC          // on-screen width at scale 1
+            val f = baseW / sb.width * s.scale * k
+            val mtx = Matrix().apply {
+                postTranslate(-sb.width / 2f, -sb.height / 2f)
+                postScale(f, f)
+                postRotate(s.rotation)
+                postTranslate(s.offset.x * k, s.offset.y * k)
+            }
+            c.drawBitmap(sb, mtx, sp)
+            sb.recycle()
+        }
+    }
     out.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 92, it) }
     true
 }.getOrDefault(false)
@@ -189,6 +234,22 @@ fun PhotoEditorScreen(sourcePath: String, snowCm: Int, onDone: (String) -> Unit,
     var showTextDialog by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var box by remember { mutableStateOf(IntSize.Zero) }
+    val stickers = remember { mutableStateListOf<PlacedSticker>() }
+    var selectedId by remember { mutableStateOf<Long?>(null) }
+    var nextStickerId by remember { mutableStateOf(1L) }
+    var showStickerSheet by remember { mutableStateOf(false) }
+    val resources = LocalContext.current.resources
+
+    fun addSticker(resId: Int) {
+        val id = nextStickerId++
+        stickers.add(PlacedSticker(id, resId, Offset(box.width / 2f, box.height / 2f)))
+        selectedId = id
+    }
+    fun bringToFront(id: Long) {
+        val i = stickers.indexOfFirst { it.id == id }
+        if (i >= 0 && i != stickers.lastIndex) stickers.add(stickers.removeAt(i))
+        selectedId = id
+    }
 
     LaunchedEffect(sourcePath) {
         val b = withContext(Dispatchers.IO) { loadBitmap(sourcePath) }
@@ -209,16 +270,18 @@ fun PhotoEditorScreen(sourcePath: String, snowCm: Int, onDone: (String) -> Unit,
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onSkip, enabled = !saving) { Text("Use Original", color = Color.White.copy(alpha = 0.8f), fontWeight = FontWeight.Bold) }
                 Box(Modifier.weight(1f))
-                TextButton({ if (marks.isNotEmpty()) marks.removeAt(marks.lastIndex) }, enabled = !saving) { Text("↩ Undo", color = Color.White) }
-                TextButton({ marks.clear() }, enabled = !saving) { Text("Clear", color = Color(0xFFFF6B6B)) }
+                TextButton({ if (marks.isNotEmpty()) marks.removeAt(marks.lastIndex) }, enabled = !saving) { Text("Undo", color = Color.White) }
+                TextButton({ marks.clear(); stickers.clear(); selectedId = null }, enabled = !saving) { Text("Clear", color = Color(0xFFFF6B6B)) }
                 TextButton(
                     onClick = {
                         val src = bitmap ?: return@TextButton
                         saving = true
                         val out = File(File(sourcePath).parentFile, "${System.currentTimeMillis()}_edit.jpg")
                         val snapshot = marks.toList()
+                        val stickerSnap = stickers.toList()
+                        val previewW = box.width
                         scope.launch {
-                            val ok = withContext(Dispatchers.IO) { flatten(src, snapshot, out) }
+                            val ok = withContext(Dispatchers.IO) { flatten(src, snapshot, stickerSnap, previewW, resources, out) }
                             if (ok) onDone(out.absolutePath) else { saving = false }
                         }
                     },
@@ -237,7 +300,9 @@ fun PhotoEditorScreen(sourcePath: String, snowCm: Int, onDone: (String) -> Unit,
                         Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
                         val w = box.width; val h = box.height
                         Canvas(
-                            Modifier.fillMaxSize().pointerInput(w, h) {
+                            Modifier.fillMaxSize().pointerInput(Unit) {
+                                detectTapGestures { selectedId = null }
+                            }.pointerInput(w, h) {
                                 var current: StrokeMark? = null
                                 detectDragGestures(
                                     onDragStart = { o ->
@@ -261,6 +326,17 @@ fun PhotoEditorScreen(sourcePath: String, snowCm: Int, onDone: (String) -> Unit,
                             }
                         }
                         if (w > 0 && h > 0) marks.forEach { m -> if (m is LabelMark) LabelView(m, w, h) }
+                        if (w > 0 && h > 0) stickers.toList().forEach { s ->
+                            key(s.id) {
+                                StickerView(
+                                    s = s, selected = s.id == selectedId, boxW = w,
+                                    onTap = { bringToFront(s.id) },
+                                    onSelect = { selectedId = s.id },
+                                    onChange = { n -> val i = stickers.indexOfFirst { it.id == n.id }; if (i >= 0) stickers[i] = n },
+                                    onDelete = { stickers.removeAll { it.id == s.id }; selectedId = null },
+                                )
+                            }
+                        }
                     }
                 }
                 if (saving) CircularProgressIndicator(color = Color(0xFFFF7A1A))
@@ -270,7 +346,7 @@ fun PhotoEditorScreen(sourcePath: String, snowCm: Int, onDone: (String) -> Unit,
             Column(Modifier.fillMaxWidth().background(Color(0xFF0E1420)).padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (showStamps) {
                     Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("❄️ ${snowCm}cm POW", "🔥 SEND IT", "🏔️ SUN PEAKS", "⛷️ BURFIELD", "⚡ PARK LAP").forEach { s ->
+                        listOf("${snowCm}cm POW", "SEND IT", "SUN PEAKS", "BURFIELD", "PARK LAP").forEach { s ->
                             ToolChip(s, false) { addLabel(s, LabelKind.STAMP) }
                         }
                     }
@@ -284,14 +360,19 @@ fun PhotoEditorScreen(sourcePath: String, snowCm: Int, onDone: (String) -> Unit,
                         )
                     }
                 }
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    brushes.forEach { (label, f) -> ToolChip("● $label", brushFrac == f) { brushFrac = f } }
-                    Box(Modifier.weight(1f))
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    brushes.forEach { (label, f) -> BrushChip(label, brushFrac == f) { brushFrac = f } }
+                    Box(Modifier.size(1.dp, 24.dp).background(Color.White.copy(alpha = 0.2f)))
                     ToolChip("Aa Text", false) { showTextDialog = true }
+                    ToolChip("Stickers", showStickerSheet) { showStickerSheet = true }
                     ToolChip("Stamps", showStamps) { showStamps = !showStamps }
                 }
             }
         }
+    }
+
+    if (showStickerSheet) {
+        StickerSheet(onPick = { addSticker(it); showStickerSheet = false }, onDismiss = { showStickerSheet = false })
     }
 
     if (showTextDialog) {
@@ -300,6 +381,107 @@ fun PhotoEditorScreen(sourcePath: String, snowCm: Int, onDone: (String) -> Unit,
             onCancel = { showTextDialog = false },
         )
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun StickerSheet(onPick: (Int) -> Unit, onDismiss: () -> Unit) {
+    var tab by remember { mutableStateOf(0) }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Color(0xFF0E1420)) {
+        TabRow(selectedTabIndex = tab, containerColor = Color.Transparent, contentColor = Color(0xFFFF7A1A)) {
+            StickerPack.categories.forEachIndexed { i, cat ->
+                Tab(
+                    selected = tab == i, onClick = { tab = i },
+                    text = { Text(cat.title, fontWeight = FontWeight.Bold, color = if (tab == i) Color(0xFFFF7A1A) else Color.White.copy(alpha = 0.7f)) },
+                )
+            }
+        }
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(4), modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(StickerPack.categories[tab].stickers) { resId ->
+                Image(
+                    painterResource(resId), null,
+                    Modifier.aspectRatio(1f).clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.06f))
+                        .clickable { onPick(resId) }.padding(4.dp),
+                    contentScale = ContentScale.Fit,
+                )
+            }
+        }
+    }
+}
+
+/** One placed sticker: drag / pinch / twist, tap to select (+ dashed border and X). */
+@Composable
+private fun StickerView(
+    s: PlacedSticker, selected: Boolean, boxW: Int,
+    onTap: () -> Unit, onSelect: () -> Unit, onChange: (PlacedSticker) -> Unit, onDelete: () -> Unit,
+) {
+    val d = LocalDensity.current
+    val cur by rememberUpdatedState(s)
+    var sz by remember { mutableStateOf(IntSize.Zero) }
+    val baseDp = with(d) { (boxW * STICKER_BASE_FRAC).toDp() }
+    Box(
+        Modifier.width(baseDp)
+            .onSizeChanged { sz = it }
+            .graphicsLayer {
+                translationX = s.offset.x - sz.width / 2f
+                translationY = s.offset.y - sz.height / 2f
+                scaleX = s.scale; scaleY = s.scale
+                rotationZ = s.rotation
+            }
+            .pointerInput(Unit) { detectTapGestures { onTap() } }
+            .pointerInput(Unit) {
+                detectTransformGestures { _, pan, zoom, rotationChange ->
+                    onSelect()
+                    val c = cur
+                    // pan arrives in the sticker's local (unscaled/unrotated) space -> convert to preview space
+                    val rad = Math.toRadians(c.rotation.toDouble())
+                    val px = (pan.x * cos(rad) - pan.y * sin(rad)).toFloat() * c.scale
+                    val py = (pan.x * sin(rad) + pan.y * cos(rad)).toFloat() * c.scale
+                    onChange(c.copy(
+                        offset = c.offset + Offset(px, py),
+                        scale = (c.scale * zoom).coerceIn(0.3f, 4.0f),
+                        rotation = c.rotation + rotationChange,
+                    ))
+                }
+            }
+            .drawBehind {
+                if (selected) {
+                    val inv = 1f / s.scale
+                    drawRect(
+                        Color(0xFF8FE9FF),
+                        style = Stroke(width = 1.5.dp.toPx() * inv, pathEffect = PathEffect.dashPathEffect(floatArrayOf(10.dp.toPx() * inv, 6.dp.toPx() * inv))),
+                    )
+                }
+            },
+    ) {
+        Image(painterResource(s.resId), null, Modifier.fillMaxWidth(), contentScale = ContentScale.FillWidth)
+        if (selected) {
+            Box(
+                Modifier.align(Alignment.TopEnd)
+                    .graphicsLayer { scaleX = 1f / s.scale; scaleY = 1f / s.scale; transformOrigin = TransformOrigin(1f, 0f) }
+                    .size(26.dp).clip(CircleShape).background(Color(0xFFDC143C))
+                    .border(1.5.dp, Color.White, CircleShape).clickable(onClick = onDelete),
+                contentAlignment = Alignment.Center,
+            ) { Text("X", color = Color.White, fontWeight = FontWeight.Black, fontSize = 13.sp) }
+        }
+    }
+}
+
+/** Compact brush-size chip: a drawn dot whose size matches the brush (label is only used for the size). */
+@Composable
+private fun BrushChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val dot = when (label) { "Fine" -> 5.dp; "Medium" -> 9.dp; else -> 14.dp }
+    Box(
+        Modifier.size(40.dp).clip(CircleShape)
+            .background(if (selected) Color(0xFFFF7A1A) else Color.White.copy(alpha = 0.1f))
+            .border(1.dp, if (selected) Color(0xFFFF7A1A) else Color.White.copy(alpha = 0.25f), CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Box(Modifier.size(dot).clip(CircleShape).background(if (selected) Color(0xFF101010) else Color.White)) }
 }
 
 @Composable
